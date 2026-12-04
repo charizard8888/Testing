@@ -1,0 +1,59 @@
+name: Export Moves Corpus (DH2 + Pokemon Showdown)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/export-moves.js'
+      - '.github/workflows/export-moves.yml'
+  schedule:
+    # Runs every Sunday at 00:00 UTC
+    - cron: '0 0 * * 0'
+
+permissions:
+  contents: write
+
+jobs:
+  export-moves:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Shallow clone scoopapa/DH2 and smogon/pokemon-showdown
+        run: |
+          git clone --depth 1 https://github.com/scoopapa/DH2.git _repos/DH2
+          git clone --depth 1 https://github.com/smogon/pokemon-showdown.git _repos/pokemon-showdown
+
+      - name: Run scripts/export-moves.js
+        run: |
+          node scripts/export-moves.js \
+            --dh2 _repos/DH2 \
+            --ps _repos/pokemon-showdown \
+            --out dist
+
+      - name: Commit updated dist/moves.json and dist/moves.jsonl
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/moves.json dist/moves.jsonl
+          if git diff --cached --quiet; then
+            echo "No changes to moves.json or moves.jsonl"
+          else
+            git commit -m "Update exported moves.json and moves.jsonl"
+            git push
+          fi
+
+      - name: Upload moves artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: moves-corpus
+          path: |
+            dist/moves.json
+            dist/moves.jsonl

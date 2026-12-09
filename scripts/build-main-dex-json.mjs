@@ -71,8 +71,151 @@ function extractObjectLiteral(rawText, exportName) {
   return rhs;
 }
 
+function stripTypeScriptSyntax(code) {
+  let out = '';
+  let i = 0;
+  const n = code.length;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  const isIdentChar = (c) => Boolean(c) && /[A-Za-z0-9_$]/.test(c);
+
+  while (i < n) {
+    const ch = code[i];
+    const nxt = i + 1 < n ? code[i + 1] : '';
+
+    if (inLineComment) {
+      out += ch;
+      if (ch === '\n') inLineComment = false;
+      i++;
+      continue;
+    }
+    if (inBlockComment) {
+      out += ch;
+      if (ch === '*' && nxt === '/') {
+        out += nxt;
+        inBlockComment = false;
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (inSingle) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += nxt;
+        i += 2;
+      } else {
+        if (ch === "'") inSingle = false;
+        i++;
+      }
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += nxt;
+        i += 2;
+      } else {
+        if (ch === '"') inDouble = false;
+        i++;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += nxt;
+        i += 2;
+      } else {
+        if (ch === '`') inBacktick = false;
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '/' && nxt === '/') { out += '//'; inLineComment = true; i += 2; continue; }
+    if (ch === '/' && nxt === '*') { out += '/*'; inBlockComment = true; i += 2; continue; }
+    if (ch === "'") { out += ch; inSingle = true; i++; continue; }
+    if (ch === '"') { out += ch; inDouble = true; i++; continue; }
+    if (ch === '`') { out += ch; inBacktick = true; i++; continue; }
+
+    let kwLen = 0;
+    if (
+      code.startsWith('satisfies', i) &&
+      !isIdentChar(code[i - 1]) &&
+      !isIdentChar(code[i + 9])
+    ) {
+      kwLen = 9;
+    } else if (
+      code.startsWith('as', i) &&
+      !isIdentChar(code[i - 1]) &&
+      !isIdentChar(code[i + 2])
+    ) {
+      kwLen = 2;
+    }
+
+    if (kwLen > 0) {
+      let j = i + kwLen;
+      while (j < n && (code[j] === ' ' || code[j] === '\t')) j++;
+
+      let pDepth = 0;
+      let aDepth = 0;
+      let bDepth = 0;
+      let cDepth = 0;
+
+      while (j < n) {
+        const c = code[j];
+        const nc = j + 1 < n ? code[j + 1] : '';
+        if (c === '(') pDepth++;
+        else if (c === ')') {
+          if (pDepth === 0) break;
+          pDepth--;
+        } else if (c === '<') aDepth++;
+        else if (c === '>') {
+          if (aDepth > 0) aDepth--;
+          else if (!(pDepth > 0 && j > 0 && code[j - 1] === '=')) break;
+        } else if (c === '[') bDepth++;
+        else if (c === ']') {
+          if (bDepth === 0) break;
+          bDepth--;
+        } else if (c === '{') cDepth++;
+        else if (c === '}') {
+          if (cDepth === 0) break;
+          cDepth--;
+        } else if (pDepth === 0 && aDepth === 0 && bDepth === 0 && cDepth === 0) {
+          if (c === ',' || c === ';' || c === '\n' || c === '?') break;
+          if (c === '&' && nc === '&') break;
+          if (c === '|' && nc === '|') break;
+        }
+        j++;
+      }
+      i = j;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  out = out.replace(/\)\s*:\s*[^{=\n;]+(?=\s*\{)/g, ')');
+  out = out.replace(/\(([^()]*)\)/g, (_, inner) => {
+    const cleanedInner = inner.replace(
+      /(\b[A-Za-z_$][\w$]*)\??\s*:\s*[^,)=]+(?=[,)=])/g,
+      '$1'
+    );
+    return `(${cleanedInner})`;
+  });
+
+  return out;
+}
+
 function evalTsObject(rawText, exportName) {
-  const literal = extractObjectLiteral(rawText, exportName);
+  const literal = stripTypeScriptSyntax(extractObjectLiteral(rawText, exportName));
   const sandbox = { result: null };
   vm.createContext(sandbox);
   vm.runInContext(`result = (${literal});`, sandbox, { timeout: 15000 });

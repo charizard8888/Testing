@@ -8,12 +8,12 @@ const SOURCE_DIR = process.env.DEX_SOURCE_DIR || DEFAULT_SOURCE_URL;
 const OUT_DIR = process.env.DEX_OUT_DIR || 'data';
 
 const FILES = [
-  { file: 'pokedex.ts', exportName: 'Pokedex', outName: 'pokedex.json' },
-  { file: 'learnsets.ts', exportName: 'Learnsets', outName: 'learnsets.json' },
-  { file: 'abilities.ts', exportName: 'Abilities', outName: 'abilities.json' },
-  { file: 'items.ts', exportName: 'Items', outName: 'items.json' },
-  { file: 'formats-data.ts', exportName: 'FormatsData', outName: 'formats-data.json' },
-  { file: 'moves.ts', exportName: 'Moves', outName: 'moves.json' },
+  { file: 'pokedex.ts', exportName: 'Pokedex', outName: 'pokedex-main.json' },
+  { file: 'learnsets.ts', exportName: 'Learnsets', outName: 'learnsets-main.json' },
+  { file: 'abilities.ts', exportName: 'Abilities', outName: 'abilities-main.json' },
+  { file: 'items.ts', exportName: 'Items', outName: 'items-main.json' },
+  { file: 'formats-data.ts', exportName: 'FormatsData', outName: 'formats-data-main.json' },
+  { file: 'moves.ts', exportName: 'Moves', outName: 'moves-main.json' },
 ];
 
 function toNormId(val) {

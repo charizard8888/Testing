@@ -13,7 +13,7 @@ const FILES = [
   { file: 'abilities.ts', exportName: 'Abilities', outName: 'abilities-main.json', mode: 'idName' },
   { file: 'items.ts', exportName: 'Items', outName: 'items-main.json', mode: 'idName' },
   { file: 'formats-data.ts', exportName: 'FormatsData', outName: 'formats-data-main.json', mode: 'full' },
-  { file: 'moves.ts', exportName: 'Moves', outName: 'moves-main.json', mode: 'full' },
+  { file: 'moves.ts', exportName: 'Moves', outName: 'moves-main.json', mode: 'basicMoves' },
 ];
 
 function toNormId(val) {
@@ -44,6 +44,68 @@ function extractIdNameMap(rawText) {
     const unescaped = rawName.replace(/\\(['"\\])/g, '$1');
     result[id] = { name: unescaped };
   }
+  return result;
+}
+
+function extractBasicMovesMap(rawText) {
+  const result = {};
+  const lines = rawText.split(/\r?\n/);
+  let curId = null;
+  let braceDepth = 0;
+
+  for (const line of lines) {
+    if (curId === null) {
+      const m = /^\t([a-z0-9]+):\s*\{(.*)$/.exec(line);
+      if (m) {
+        curId = toNormId(m[1]);
+        result[curId] = {};
+        const rest = m[2];
+        const opens = (rest.match(/\{/g) || []).length;
+        const closes = (rest.match(/\}/g) || []).length;
+        braceDepth = 1 + opens - closes;
+        if (braceDepth <= 0) {
+          curId = null;
+          braceDepth = 0;
+        }
+      }
+      continue;
+    }
+
+    if (braceDepth === 1) {
+      const strMatch = /^\t\t(name|category|isNonstandard):\s*(["'])((?:\\.|(?!\2).)*)\2/.exec(line);
+      if (strMatch) {
+        result[curId][strMatch[1]] = strMatch[3].replace(/\\(['"\\])/g, '$1');
+      }
+
+      const numMatch = /^\t\t(num|basePower|priority|pp|accuracy):\s*(-?\d+)/.exec(line);
+      if (numMatch) {
+        result[curId][numMatch[1]] = Number(numMatch[2]);
+      }
+
+      const flagMatch = /^\t\tflags:\s*\{([^}]*)\}/.exec(line);
+      if (flagMatch) {
+        const flags = {};
+        const fRegex = /([a-zA-Z0-9_]+)\s*:\s*1/g;
+        let fm;
+        while ((fm = fRegex.exec(flagMatch[1])) !== null) {
+          flags[fm[1]] = 1;
+        }
+        result[curId].flags = flags;
+      }
+
+      if (/^\t\tisZ:\s*true/.test(line)) result[curId].isZ = true;
+      if (/^\t\tisMax:\s*(true|"[^"]+")/.test(line)) result[curId].isMax = true;
+    }
+
+    const opens = (line.match(/\{/g) || []).length;
+    const closes = (line.match(/\}/g) || []).length;
+    braceDepth += opens - closes;
+    if (braceDepth <= 0) {
+      curId = null;
+      braceDepth = 0;
+    }
+  }
+
   return result;
 }
 
@@ -365,9 +427,14 @@ async function run() {
   for (const item of FILES) {
     console.log(`Processing ${item.file}...`);
     const raw = await readSourceFile(item.file);
-    const data = item.mode === 'idName'
-      ? extractIdNameMap(raw)
-      : evalTsObject(raw, item.exportName);
+    let data;
+    if (item.mode === 'idName') {
+      data = extractIdNameMap(raw);
+    } else if (item.mode === 'basicMoves') {
+      data = extractBasicMovesMap(raw);
+    } else {
+      data = evalTsObject(raw, item.exportName);
+    }
     parsed[item.exportName] = data;
 
     const outPath = path.join(OUT_DIR, item.outName);

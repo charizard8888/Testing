@@ -8,12 +8,12 @@ const SOURCE_DIR = process.env.DEX_SOURCE_DIR || DEFAULT_SOURCE_URL;
 const OUT_DIR = process.env.DEX_OUT_DIR || 'data';
 
 const FILES = [
-  { file: 'pokedex.ts', exportName: 'Pokedex', outName: 'pokedex-main.json' },
-  { file: 'learnsets.ts', exportName: 'Learnsets', outName: 'learnsets-main.json' },
-  { file: 'abilities.ts', exportName: 'Abilities', outName: 'abilities-main.json' },
-  { file: 'items.ts', exportName: 'Items', outName: 'items-main.json' },
-  { file: 'formats-data.ts', exportName: 'FormatsData', outName: 'formats-data-main.json' },
-  { file: 'moves.ts', exportName: 'Moves', outName: 'moves-main.json' },
+  { file: 'pokedex.ts', exportName: 'Pokedex', outName: 'pokedex-main.json', mode: 'full' },
+  { file: 'learnsets.ts', exportName: 'Learnsets', outName: 'learnsets-main.json', mode: 'full' },
+  { file: 'abilities.ts', exportName: 'Abilities', outName: 'abilities-main.json', mode: 'idName' },
+  { file: 'items.ts', exportName: 'Items', outName: 'items-main.json', mode: 'idName' },
+  { file: 'formats-data.ts', exportName: 'FormatsData', outName: 'formats-data-main.json', mode: 'full' },
+  { file: 'moves.ts', exportName: 'Moves', outName: 'moves-main.json', mode: 'full' },
 ];
 
 function toNormId(val) {
@@ -31,6 +31,20 @@ async function readSourceFile(fileName) {
     return await res.text();
   }
   return await fs.readFile(path.join(SOURCE_DIR, fileName), 'utf8');
+}
+
+function extractIdNameMap(rawText) {
+  const result = {};
+  const entryRegex = /^\t([a-z0-9]+):\s*\{[\s\S]*?\n\t\tname:\s*(["'])((?:\\.|(?!\2).)*)\2/gm;
+  let match;
+  while ((match = entryRegex.exec(rawText)) !== null) {
+    const id = toNormId(match[1]);
+    const rawName = match[3];
+    if (!id) continue;
+    const unescaped = rawName.replace(/\\(['"\\])/g, '$1');
+    result[id] = { name: unescaped };
+  }
+  return result;
 }
 
 function extractObjectLiteral(rawText, exportName) {
@@ -177,8 +191,13 @@ function stripTypeScriptSyntax(code) {
           pDepth--;
         } else if (c === '<') aDepth++;
         else if (c === '>') {
-          if (aDepth > 0) aDepth--;
-          else if (!(pDepth > 0 && j > 0 && code[j - 1] === '=')) break;
+          if (aDepth > 0) {
+            aDepth--;
+          } else if (j > 0 && code[j - 1] === '=') {
+            // Arrow function `=>` inside type: keep scanning return type
+          } else {
+            break;
+          }
         } else if (c === '[') bDepth++;
         else if (c === ']') {
           if (bDepth === 0) break;
@@ -346,7 +365,9 @@ async function run() {
   for (const item of FILES) {
     console.log(`Processing ${item.file}...`);
     const raw = await readSourceFile(item.file);
-    const data = evalTsObject(raw, item.exportName);
+    const data = item.mode === 'idName'
+      ? extractIdNameMap(raw)
+      : evalTsObject(raw, item.exportName);
     parsed[item.exportName] = data;
 
     const outPath = path.join(OUT_DIR, item.outName);
@@ -355,7 +376,7 @@ async function run() {
   }
 
   const inherited = buildInheritedLearnsets(parsed.Learnsets, parsed.Pokedex);
-  const inheritedPath = path.join(OUT_DIR, 'inherited-learnsets.json');
+  const inheritedPath = path.join(OUT_DIR, 'inherited-learnsets-main.json');
   await fs.writeFile(inheritedPath, JSON.stringify(inherited), 'utf8');
   console.log(`Wrote ${inheritedPath} (${Object.keys(inherited).length} species)`);
 }

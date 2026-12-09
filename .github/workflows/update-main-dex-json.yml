@@ -1,0 +1,39 @@
+name: Update Dex JSON Data
+
+on:
+  schedule:
+    - cron: '0 4 1 * *' # Weekly on Mondays at 04:00 UTC
+  workflow_dispatch: # Allows manual runs from GitHub Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  build-dex-json:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Convert Smogon TS data to JSON
+        env:
+          DEX_SOURCE_DIR: https://raw.githubusercontent.com/smogon/pokemon-showdown/refs/heads/master/data
+          DEX_OUT_DIR: data
+        run: node scripts/build-main-dex-json.mjs
+
+      - name: Commit updated JSON files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: update pokedex, learnsets, abilities, and items JSON"
+            git push
+          fi

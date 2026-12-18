@@ -86,6 +86,22 @@ function extractBalancedObject(src, startIdx) {
   throw new Error('Unbalanced object literal');
 }
 
+function stripTsSyntax(src) {
+  return src
+    .replace(/\s+satisfies\s+[A-Za-z0-9_$.<>[\]]+/g, '')
+    .replace(/\s+as\s+(?:const\b|[A-Za-z0-9_$.<>[\]|&\s]+?)(?=[,;)\]}\n])/g, '')
+    .replace(
+      /(\b(?:const|let|var)\s+[A-Za-z0-9_$]+)\s*:\s*[^=;\n]+(?==)/g,
+      '$1'
+    )
+    .replace(
+      /([(,]\s*[A-Za-z0-9_$]+)\??\s*:\s*[^,)=]+(?=[,)])/g,
+      '$1'
+    )
+    .replace(/\)\s*:\s*[A-Za-z0-9_$.<>[\]|&\s]+(?=\s*\{)/g, ')')
+    .replace(/\b(Map|Set|Record)<[^>()\n]+>/g, '$1');
+}
+
 function parseTsObject(raw, exportName) {
   const re = new RegExp(`export\\s+(?:const|let|var)\\s+${exportName}\\b[^=]*=\\s*`);
   const match = re.exec(raw);
@@ -96,9 +112,15 @@ function parseTsObject(raw, exportName) {
   if (braceIdx === -1) throw new Error(`Missing object literal for ${exportName}`);
 
   const literal = extractBalancedObject(afterEq, braceIdx);
-  const ctx = { res: null };
+  const jsLiteral = exportName === 'Moves' ? stripTsSyntax(literal) : literal;
+
+  const ctx = {
+    res: null,
+    Dex: {},
+    toID: toId,
+  };
   vm.createContext(ctx);
-  vm.runInContext(`res = (${literal});`, ctx, { timeout: 15000 });
+  vm.runInContext(`res = (${jsLiteral});`, ctx, { timeout: 15000 });
   return ctx.res;
 }
 

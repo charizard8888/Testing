@@ -86,8 +86,8 @@ function extractBalancedObject(src, startIdx) {
   throw new Error('Unbalanced object literal');
 }
 
-function stripTsSyntax(src) {
-  return src
+function stripTsFromCodeChunk(chunk) {
+  return chunk
     .replace(/\s+satisfies\s+[A-Za-z0-9_$.<>[\]]+/g, '')
     .replace(/\s+as\s+(?:const\b|[A-Za-z0-9_$.<>[\]|&\s]+?)(?=[,;)\]}\n])/g, '')
     .replace(
@@ -100,6 +100,79 @@ function stripTsSyntax(src) {
     )
     .replace(/\)\s*:\s*[A-Za-z0-9_$.<>[\]|&\s]+(?=\s*\{)/g, ')')
     .replace(/\b(Map|Set|Record)<[^>()\n]+>/g, '$1');
+}
+
+// Strips TS syntax only outside strings and comments so move names like "10,000,000 Volt Thunderbolt" stay intact.
+function stripTsSyntax(src) {
+  let out = '';
+  let codeStart = 0;
+  let inStr = false;
+  let quote = '';
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        codeStart = i + 1;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+        codeStart = i + 1;
+      }
+      continue;
+    }
+
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        inStr = false;
+        codeStart = i + 1;
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      out += stripTsFromCodeChunk(src.slice(codeStart, i)) + '//';
+      inLineComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      out += stripTsFromCodeChunk(src.slice(codeStart, i)) + '/*';
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      out += stripTsFromCodeChunk(src.slice(codeStart, i)) + ch;
+      inStr = true;
+      quote = ch;
+      continue;
+    }
+  }
+
+  if (!inStr && !inLineComment && !inBlockComment) {
+    out += stripTsFromCodeChunk(src.slice(codeStart));
+  } else {
+    out += src.slice(codeStart);
+  }
+  return out;
 }
 
 function parseTsObject(raw, exportName) {

@@ -86,98 +86,122 @@ function extractBalancedObject(src, startIdx) {
   throw new Error('Unbalanced object literal');
 }
 
-function stripTsFromCodeChunk(chunk) {
-  return chunk
-    .replace(/\s+satisfies\s+[A-Za-z0-9_$.<>[\]]+/g, '')
-    .replace(/\s+as\s+(?:const\b|[A-Za-z0-9_$.<>[\]|&\s]+?)(?=[,;)\]}\n])/g, '')
-    .replace(
-      /(\b(?:const|let|var)\s+[A-Za-z0-9_$]+)\s*:\s*[^=;\n]+(?==)/g,
-      '$1'
-    )
-    .replace(
-      /([(,]\s*[A-Za-z0-9_$]+)\??\s*:\s*[^,)=]+(?=[,)])/g,
-      '$1'
-    )
-    .replace(/\)\s*:\s*[A-Za-z0-9_$.<>[\]|&\s]+(?=\s*\{)/g, ')')
-    .replace(/\b(Map|Set|Record)<[^>()\n]+>/g, '$1');
-}
-
-function stripTsSyntax(src) {
-  let out = '';
-  let codeBuf = '';
+function findMatchingBrace(src, openBraceIdx) {
+  let depth = 0;
   let inStr = false;
   let quote = '';
   let escaped = false;
   let inLineComment = false;
   let inBlockComment = false;
 
-  const flushCode = () => {
-    if (codeBuf) {
-      out += stripTsFromCodeChunk(codeBuf);
-      codeBuf = '';
-    }
-  };
-
-  for (let i = 0; i < src.length; i++) {
+  for (let i = openBraceIdx; i < src.length; i++) {
     const ch = src[i];
     const next = src[i + 1];
 
     if (inLineComment) {
-      out += ch;
       if (ch === '\n') inLineComment = false;
       continue;
     }
-
     if (inBlockComment) {
-      out += ch;
       if (ch === '*' && next === '/') {
-        out += '/';
-        i++;
         inBlockComment = false;
+        i++;
       }
       continue;
     }
-
     if (inStr) {
-      out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === quote) {
-        inStr = false;
-      }
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) inStr = false;
       continue;
     }
-
     if (ch === '/' && next === '/') {
-      flushCode();
-      out += '//';
-      i++;
       inLineComment = true;
-      continue;
-    }
-
-    if (ch === '/' && next === '*') {
-      flushCode();
-      out += '/*';
       i++;
-      inBlockComment = true;
       continue;
     }
-
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
     if (ch === '"' || ch === "'" || ch === '`') {
-      flushCode();
-      out += ch;
       inStr = true;
       quote = ch;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findMatchingParen(src, openParenIdx) {
+  let depth = 0;
+  let inStr = false;
+  let quote = '';
+  let escaped = false;
+
+  for (let i = openParenIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) inStr = false;
       continue;
     }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = true;
+      quote = ch;
+    } else if (ch === '(') {
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
 
-    codeBuf += ch;
+// Replaces method definitions like `onHit(target) { ... }` with `onHit: undefined`
+// so TS syntax inside callbacks never breaks vm evaluation.
+function stripMethodBodies(src) {
+  let out = '';
+  let i = 0;
+  const methodRe = /^([ \t]*)([A-Za-z0-9_$]+)\s*\(/;
+
+  while (i < src.length) {
+    const lineEnd = src.indexOf('\n', i);
+    const line = lineEnd === -1 ? src.slice(i) : src.slice(i, lineEnd);
+    const nextPos = lineEnd === -1 ? src.length : lineEnd + 1;
+
+    const m = methodRe.exec(line);
+    if (m && !line.includes('function') && !line.includes('=>')) {
+      const indent = m[1];
+      const name = m[2];
+      const parenStartInSrc = i + m[0].length - 1;
+      const parenEnd = findMatchingParen(src, parenStartInSrc);
+      if (parenEnd !== -1) {
+        const afterParen = src.slice(parenEnd + 1);
+        const braceMatch = /^\s*\{/.exec(afterParen);
+        if (braceMatch) {
+          const braceStart = parenEnd + 1 + braceMatch[0].length - 1;
+          const braceEnd = findMatchingBrace(src, braceStart);
+          if (braceEnd !== -1) {
+            out += `${indent}${name}: undefined`;
+            i = braceEnd + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    out += src.slice(i, nextPos);
+    i = nextPos;
   }
 
-  flushCode();
   return out;
 }
 
@@ -191,13 +215,9 @@ function parseTsObject(raw, exportName) {
   if (braceIdx === -1) throw new Error(`Missing object literal for ${exportName}`);
 
   const literal = extractBalancedObject(afterEq, braceIdx);
-  const jsLiteral = exportName === 'Moves' ? stripTsSyntax(literal) : literal;
+  const jsLiteral = exportName === 'Moves' ? stripMethodBodies(literal) : literal;
 
-  const ctx = {
-    res: null,
-    Dex: {},
-    toID: toId,
-  };
+  const ctx = { res: null };
   vm.createContext(ctx);
   vm.runInContext(`res = (${jsLiteral});`, ctx, { timeout: 15000 });
   return ctx.res;

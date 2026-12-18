@@ -25,60 +25,64 @@ function parseIdNames(raw) {
   return out;
 }
 
-function parseBasicMoves(raw) {
-  const out = {};
-  let cur = null;
+function extractBalancedObject(src, startIdx) {
   let depth = 0;
+  let inStr = false;
+  let quote = '';
+  let escaped = false;
 
-  for (const line of raw.split(/\r?\n/)) {
-    if (!cur) {
-      const m = /^\t([a-z0-9]+):\s*\{(.*)$/.exec(line);
-      if (m) {
-        cur = toId(m[1]);
-        out[cur] = {};
-        depth = 1 + (m[2].match(/\{/g) || []).length - (m[2].match(/\}/g) || []).length;
-        if (depth <= 0) { cur = null; depth = 0; }
+  for (let i = startIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        inStr = false;
       }
-      continue;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      inStr = true;
+      quote = ch;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) return src.slice(startIdx, i + 1);
     }
-
-    if (depth === 1) {
-      const s = /^\t\t(name|category|isNonstandard):\s*(["'])((?:\\.|(?!\2).)*)\2/.exec(line);
-      if (s) out[cur][s[1]] = s[3].replace(/\\(['"\\])/g, '$1');
-
-      const n = /^\t\t(num|basePower|priority|pp|accuracy):\s*(-?\d+)/.exec(line);
-      if (n) out[cur][n[1]] = Number(n[2]);
-
-      const f = /^\t\tflags:\s*\{([^}]*)\}/.exec(line);
-      if (f) {
-        const flags = {};
-        for (const fm of f[1].matchAll(/([a-zA-Z0-9_]+)\s*:\s*1/g)) flags[fm[1]] = 1;
-        out[cur].flags = flags;
-      }
-
-      if (/^\t\tisZ:\s*true/.test(line)) out[cur].isZ = true;
-      if (/^\t\tisMax:\s*(true|"[^"]+")/.test(line)) out[cur].isMax = true;
-    }
-
-    depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
-    if (depth <= 0) { cur = null; depth = 0; }
   }
-  return out;
+  throw new Error('Unbalanced object literal');
 }
 
 function parseTsObject(raw, exportName) {
-  const idx = raw.indexOf(`export const ${exportName}`);
-  if (idx === -1) throw new Error(`Missing export const ${exportName}`);
-  const after = raw.slice(idx);
-  const eq = after.indexOf('=');
-  if (eq === -1) throw new Error(`Missing '=' for ${exportName}`);
-  let rhs = after.slice(eq + 1).trim();
-  if (rhs.endsWith(';')) rhs = rhs.slice(0, -1).trim();
+  const re = new RegExp(`export\\s+(?:const|let|var)\\s+${exportName}\\b[^=]*=\\s*`);
+  const match = re.exec(raw);
+  if (!match) throw new Error(`Missing export const ${exportName}`);
 
+  const afterEq = raw.slice(match.index + match[0].length).trimStart();
+  const braceIdx = afterEq.indexOf('{');
+  if (braceIdx === -1) throw new Error(`Missing object literal for ${exportName}`);
+
+  const literal = extractBalancedObject(afterEq, braceIdx);
   const ctx = { res: null };
   vm.createContext(ctx);
-  vm.runInContext(`res = (${rhs});`, ctx, { timeout: 15000 });
+  vm.runInContext(`res = (${literal});`, ctx, { timeout: 15000 });
   return ctx.res;
+}
+
+function normalizeMovesMap(movesObj) {
+  const out = {};
+  for (const [key, val] of Object.entries(movesObj || {})) {
+    if (!val || typeof val !== 'object') continue;
+    const id = toId(key || val.name);
+    if (!id) continue;
+    out[id] = {
+      ...val,
+      id,
+      name: val.name || key,
+    };
+  }
+  return out;
 }
 
 function buildInheritedLearnsets(learnsets, pokedex) {
@@ -172,7 +176,8 @@ async function main() {
   await writeJson('formats-data-main.json', parseTsObject(await fetchTs('formats-data.ts'), 'FormatsData'));
 
   console.log('Processing moves.ts...');
-  await writeJson('moves-main.json', parseBasicMoves(await fetchTs('moves.ts')));
+  const moves = normalizeMovesMap(parseTsObject(await fetchTs('moves.ts'), 'Moves'));
+  await writeJson('moves-main.json', moves);
 
   const inherited = buildInheritedLearnsets(learnsets, pokedex);
   await writeJson('inherited-learnsets-main.json', inherited);

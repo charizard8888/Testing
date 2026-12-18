@@ -30,9 +30,26 @@ function extractBalancedObject(src, startIdx) {
   let inStr = false;
   let quote = '';
   let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
 
   for (let i = startIdx; i < src.length; i++) {
     const ch = src[i];
+    const next = src[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+
     if (inStr) {
       if (escaped) {
         escaped = false;
@@ -41,7 +58,22 @@ function extractBalancedObject(src, startIdx) {
       } else if (ch === quote) {
         inStr = false;
       }
-    } else if (ch === '"' || ch === "'" || ch === '`') {
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
       inStr = true;
       quote = ch;
     } else if (ch === '{') {
